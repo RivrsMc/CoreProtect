@@ -1,56 +1,62 @@
 package net.coreprotect.command.lookup;
 
-import java.sql.Connection;
 import java.sql.Statement;
-import java.util.List;
 
-import net.coreprotect.database.lookup.LookupResult;
 import org.bukkit.Location;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
 
+import net.coreprotect.command.ui.UiContext;
+import net.coreprotect.command.ui.UiFlag;
 import net.coreprotect.config.ConfigHandler;
-import net.coreprotect.database.Database;
 import net.coreprotect.database.lookup.ChestTransactionLookup;
-import net.coreprotect.language.Phrase;
-import net.coreprotect.utility.Chat;
-import net.coreprotect.utility.Color;
-import net.coreprotect.utility.ErrorReporter;
+import net.coreprotect.database.lookup.LookupResult;
+import net.coreprotect.listener.player.inspector.InspectorUiSupport;
+import net.coreprotect.model.lookup.InspectSessionStore;
 
-public class ChestTransactionLookupThread implements Runnable {
-    private final CommandSender player;
+public class ChestTransactionLookupThread extends LookupWorker {
     private final Command command;
     private final Location location;
     private final int page;
     private final int limit;
+    private final Integer entitySpawnRowId;
+    private final long inspectGeneration;
 
     public ChestTransactionLookupThread(CommandSender player, Command command, Location location, int page, int limit) {
-        this.player = player;
+        this(player, command, location, page, limit, ConfigHandler.inspectSessionStore().generation(), UiContext.current());
+    }
+
+    public ChestTransactionLookupThread(CommandSender player, Command command, Location location, int page, int limit, long inspectGeneration) {
+        this(player, command, location, page, limit, inspectGeneration, UiContext.current());
+    }
+
+    public ChestTransactionLookupThread(CommandSender player, Command command, Location location, int page, int limit, long inspectGeneration, UiFlag uiFlag) {
+        super(player, uiFlag);
         this.command = command;
         this.location = location;
         this.page = page;
         this.limit = limit;
+        this.inspectGeneration = inspectGeneration;
+        String identity = ConfigHandler.sessionIdentity(player);
+        InspectSessionStore.InspectSession inspectSession = ConfigHandler.resolveInspectSession(identity);
+        Integer storeEntityId = inspectSession != null && inspectSession.type() == 1 ? inspectSession.entitySpawnRowId() : null;
+        this.entitySpawnRowId = storeEntityId != null ? storeEntityId : ConfigHandler.lookupEntityContainer.get(identity);
     }
 
     @Override
-    public void run() {
-        try (Connection connection = Database.getConnection(true)) {
-            ConfigHandler.lookupThrottle.put(player.getName(), new Object[] { true, System.currentTimeMillis() });
-            if (connection != null) {
-                Statement statement = connection.createStatement();
-                Integer entitySpawnRowId = ConfigHandler.lookupEntityContainer.get(player.getName());
-                LookupResult blockData = ChestTransactionLookup.performLookup(command.getName(), statement, location, player, page, limit, false, entitySpawnRowId);
-                blockData.send(player);
-                statement.close();
-            }
-            else {
-                Chat.sendMessage(player, Color.DARK_AQUA + "CoreProtect " + Color.WHITE + "- " + Phrase.build(Phrase.DATABASE_BUSY));
+    protected void query(Statement statement) {
+        String cmdName = command != null ? command.getName() : null;
+        try (UiContext.Scope ignored = UiContext.push(uiFlag)) {
+            LookupResult results = ChestTransactionLookup.performLookupResult(cmdName, statement, location, player, page, limit, false, entitySpawnRowId, inspectGeneration);
+            if (isSenderConnected()) {
+                if (dialogMode) {
+                    InspectorUiSupport.deliverThreadContainerResult((Player) player, cmdName, results, page, limit, inspectGeneration, requestSeq);
+                }
+                else {
+                    InspectorUiSupport.sendChatContainerResult(player, results, cmdName);
+                }
             }
         }
-        catch (Exception e) {
-            ErrorReporter.report(e);
-        }
-
-        ConfigHandler.lookupThrottle.put(player.getName(), new Object[] { false, System.currentTimeMillis() });
     }
 }

@@ -1,21 +1,41 @@
 package net.coreprotect.database.lookup;
 
-import it.unimi.dsi.fastutil.Pair;
-import net.coreprotect.utility.Chat;
-import org.bukkit.command.CommandSender;
-
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
-public record LookupResult(List<Pair<String, List<Object>>> strings) {
+import org.bukkit.inventory.ItemStack;
 
-    public void add(String string, Object... args) {
-        if (string == null) return;
-        strings.add(Pair.of(string, List.of(args)));
+import net.coreprotect.utility.Chat;
+
+public final class LookupResult {
+    private final List<String> messages = new ArrayList<>();
+    private final List<ItemStack> items = new ArrayList<>();
+
+    void add(String message) {
+        add(message, null);
     }
 
-    public void send(CommandSender sender) {
-        for (Pair<String, List<Object>> entry : strings) {
-            Chat.sendComponent(sender, entry.key(), null, entry.value().toArray());
+    void add(String message, ItemStack item) {
+        if (message != null) {
+            messages.add(message);
+            items.add(item);
         }
+    }
+
+    public List<String> messages() {
+        return Collections.unmodifiableList(messages);
+    }
+
+    List<String> textMessages() {
+        List<String> textMessages = new ArrayList<>(messages.size());
+        for (String message : messages) {
+            textMessages.add(message.replace(Chat.COMPONENT_TAG_OPEN + Chat.COMPONENT_ITEM + "|", Chat.COMPONENT_TAG_OPEN + Chat.COMPONENT_POPUP + "|"));
+        }
+        return textMessages;
+    }
+
+    public ItemStack itemAt(int index) {
+        return items.get(index);
     }
 }
